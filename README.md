@@ -11,6 +11,10 @@ A PyTorch implementation of a road segmentation pipeline for satellite imagery.
 * Lazy loading of satellite images and segmentation masks
 * Automatic pairing of image-mask samples
 * Dataset validation and loading tests
+* PyTorch `DataLoader`
+* SegFormer model integration
+* GPU (CUDA) support
+* Prediction visualization
 
 ## Datasets
 
