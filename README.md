@@ -1,31 +1,26 @@
-# Route Resilience: Occlusion-Robust Road Extraction
+# Milestone 1: Occlusion-Robust Satellite Road Segmentation
 
-A PyTorch implementation of a road segmentation pipeline for satellite imagery.
+This repository prepares a binary road-segmentation workflow for the DeepGlobe
+Road Extraction dataset. Training, architecture selection, weight searches and
+occlusion experiments are deliberately deferred.
 
-## Current Progress
+`src/retrieval.py` discovers and validates image/mask pairs and provides a lazy
+`DeepGlobeDataset` for PyTorch `DataLoader`. `src/preprocessing.py` applies
+label-safe paired resizing and optional augmentation. `src/model_utils.py`,
+`src/inference.py` and `src/evaluation.py` are architecture-agnostic utilities
+for future model work.
 
-### Implemented
+The dataset is expected at `data/DeepGlobe_Road/{train,valid,test}`. The
+training split contains masks; public test/validation images may be unpaired,
+so use `require_masks=False` when appropriate.
 
-* Project structure initialization
-* Custom `DeepGlobeDataset` class
-* Lazy loading of satellite images and segmentation masks
-* Automatic pairing of image-mask samples
-* Dataset validation and loading tests
-* PyTorch `DataLoader`
-* SegFormer model integration
-* GPU (CUDA) support
-* Prediction visualization
+## Quick verification
 
-## Datasets
-
-Current implementation uses the DeepGlobe Road Extraction dataset.
-
-Expected directory structure:
-
-```text
-data/
-└── DeepGlobe_Road/
-    ├── train/
-    ├── valid/
-    └── test/
+```powershell
+python -m compileall src app.py api.py
+python -c "from src.retrieval import DeepGlobeDataset; print(len(DeepGlobeDataset('data/DeepGlobe_Road', 'train')))"
 ```
+
+The checked-in `data/sample_data.csv` is only a small index example. Dataset
+archives, virtual environments and future checkpoints are excluded by
+`.gitignore`.
