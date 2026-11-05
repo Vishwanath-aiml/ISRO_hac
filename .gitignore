@@ -1,3 +1,10 @@
 .venv/
 research/
-data/
+data/DeepGlobe_Road/
+data/DeepGlobe_Road.zip
+models/saved_model/*
+!models/saved_model/.gitkeep
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/

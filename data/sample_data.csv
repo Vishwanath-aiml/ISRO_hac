@@ -1,0 +1,4 @@
+image_id,split,sat_image_path,mask_path
+100034,train,DeepGlobe_Road/train/100034_sat.jpg,DeepGlobe_Road/train/100034_mask.png
+100081,train,DeepGlobe_Road/train/100081_sat.jpg,DeepGlobe_Road/train/100081_mask.png
+100129,train,DeepGlobe_Road/train/100129_sat.jpg,DeepGlobe_Road/train/100129_mask.png
