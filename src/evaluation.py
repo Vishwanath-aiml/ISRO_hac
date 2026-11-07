@@ -1,10 +1,9 @@
-"""Binary segmentation metrics kept independent from training."""
+"""Binary segmentation metrics independent of training."""
 
-from typing import Mapping
 import torch
 
 
-def _as_batch(value: torch.Tensor) -> torch.Tensor:
+def _batch_masks(value: torch.Tensor) -> torch.Tensor:
     if value.ndim == 2:
         value = value.unsqueeze(0)
     if value.ndim != 3:
@@ -12,21 +11,35 @@ def _as_batch(value: torch.Tensor) -> torch.Tensor:
     return value.bool()
 
 
-def evaluate_segmentation(prediction: torch.Tensor, target: torch.Tensor) -> Mapping[str, float]:
-    pred, truth = _as_batch(prediction), _as_batch(target)
-    if pred.shape != truth.shape:
-        raise ValueError(f"Prediction and target shapes differ: {pred.shape} vs {truth.shape}")
-    tp = (pred & truth).sum(dim=(1, 2)).float()
-    fp = (pred & ~truth).sum(dim=(1, 2)).float()
-    fn = (~pred & truth).sum(dim=(1, 2)).float()
+def evaluate_segmentation(
+    prediction: torch.Tensor, target: torch.Tensor
+) -> dict[str, float]:
+    """Return mean Dice, IoU, precision, recall, and F1 for a batch."""
+    prediction = _batch_masks(prediction)
+    target = _batch_masks(target)
+    if prediction.shape != target.shape:
+        raise ValueError(
+            f"Prediction and target shapes differ: {prediction.shape} vs {target.shape}"
+        )
 
-    def ratio(numerator: torch.Tensor, denominator: torch.Tensor) -> torch.Tensor:
-        return torch.where(denominator == 0, torch.ones_like(denominator), numerator / denominator)
+    true_positive = (prediction & target).sum(dim=(1, 2)).float()
+    false_positive = (prediction & ~target).sum(dim=(1, 2)).float()
+    false_negative = (~prediction & target).sum(dim=(1, 2)).float()
 
-    precision = ratio(tp, tp + fp)
-    recall = ratio(tp, tp + fn)
-    iou = ratio(tp, tp + fp + fn)
-    dice = ratio(2 * tp, 2 * tp + fp + fn)
+    def safe_divide(numerator: torch.Tensor, denominator: torch.Tensor) -> torch.Tensor:
+        return torch.where(
+            denominator == 0, torch.ones_like(denominator), numerator / denominator
+        )
+
+    precision = safe_divide(true_positive, true_positive + false_positive)
+    recall = safe_divide(true_positive, true_positive + false_negative)
+    iou = safe_divide(
+        true_positive, true_positive + false_positive + false_negative
+    )
+    dice = safe_divide(
+        2 * true_positive,
+        2 * true_positive + false_positive + false_negative,
+    )
     return {
         "dice": float(dice.mean()),
         "iou": float(iou.mean()),
@@ -34,23 +47,3 @@ def evaluate_segmentation(prediction: torch.Tensor, target: torch.Tensor) -> Map
         "recall": float(recall.mean()),
         "f1": float(dice.mean()),
     }
-
-
-def dice_score(prediction: torch.Tensor, target: torch.Tensor) -> float:
-    return evaluate_segmentation(prediction, target)["dice"]
-
-
-def iou_score(prediction: torch.Tensor, target: torch.Tensor) -> float:
-    return evaluate_segmentation(prediction, target)["iou"]
-
-
-def precision_score(prediction: torch.Tensor, target: torch.Tensor) -> float:
-    return evaluate_segmentation(prediction, target)["precision"]
-
-
-def recall_score(prediction: torch.Tensor, target: torch.Tensor) -> float:
-    return evaluate_segmentation(prediction, target)["recall"]
-
-
-def f1_score(prediction: torch.Tensor, target: torch.Tensor) -> float:
-    return evaluate_segmentation(prediction, target)["f1"]

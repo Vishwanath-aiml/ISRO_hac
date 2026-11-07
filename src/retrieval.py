@@ -1,30 +1,50 @@
-"""DeepGlobe file discovery, validation, and lazy PyTorch dataset loading."""
+"""DeepGlobe file discovery, validation, and lazy dataset loading."""
 
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
+from typing import Optional
 
 from PIL import Image, UnidentifiedImageError
 import torch
 from torch.utils.data import Dataset
 
-from .preprocessing import SegmentationPreprocessor
+from .preprocessing import PairAugmentation, preprocess_pair
 
 
 class PairingError(ValueError):
     """Raised when a dataset contains an invalid image/mask pair."""
 
 
-@dataclass(frozen=True)
-class ImageMaskPair:
-    image_path: Path
-    mask_path: Optional[Path]
-
-
-def _mask_candidates(image_path: Path) -> Iterable[Path]:
+def _mask_path(image_path: Path) -> Optional[Path]:
     stem = image_path.name.rsplit("_sat", 1)[0]
-    yield image_path.with_name(f"{stem}_mask.png")
-    yield image_path.with_name(f"{stem}_mask.jpg")
+    for suffix in ("_mask.png", "_mask.jpg"):
+        candidate = image_path.with_name(stem + suffix)
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def validate_pair(
+    image_path: Path, mask_path: Optional[Path], *, require_mask: bool = True
+) -> list[str]:
+    """Return detectable problems for one image and mask."""
+    try:
+        with Image.open(image_path) as image:
+            image.load()
+            image_size = image.size
+    except (OSError, UnidentifiedImageError) as exc:
+        return [f"corrupt image {image_path}: {exc}"]
+
+    if mask_path is None:
+        return ["missing mask"] if require_mask else []
+    try:
+        with Image.open(mask_path) as mask:
+            mask.load()
+            mask_size = mask.size
+    except (OSError, UnidentifiedImageError) as exc:
+        return [f"corrupt mask {mask_path}: {exc}"]
+    if image_size != mask_size:
+        return [f"size mismatch {image_path.name} {image_size} vs {mask_path.name} {mask_size}"]
+    return []
 
 
 def discover_pairs(
@@ -33,28 +53,23 @@ def discover_pairs(
     *,
     require_masks: bool = True,
     validate: bool = False,
-) -> list[ImageMaskPair]:
-    """Discover deterministic DeepGlobe pairs without loading image pixels."""
-    base = Path(root)
-    if split:
-        base = base / split
-    if not base.is_dir():
-        raise FileNotFoundError(f"Dataset directory does not exist: {base}")
+) -> list[tuple[Path, Optional[Path]]]:
+    """Find deterministic DeepGlobe image/mask pairs without loading pixels."""
+    directory = Path(root) / split if split else Path(root)
+    if not directory.is_dir():
+        raise FileNotFoundError(f"Dataset directory does not exist: {directory}")
 
-    images = sorted(p for p in base.glob("*_sat.*") if p.is_file())
+    images = sorted(path for path in directory.glob("*_sat.*") if path.is_file())
     if not images:
-        raise PairingError(f"No '*_sat.*' images found in {base}")
+        raise PairingError(f"No '*_sat.*' images found in {directory}")
 
-    pairs: list[ImageMaskPair] = []
+    pairs = [(image, _mask_path(image)) for image in images]
     issues: list[str] = []
-    for image_path in images:
-        mask_path = next((p for p in _mask_candidates(image_path) if p.is_file()), None)
+    for image_path, mask_path in pairs:
         if mask_path is None and require_masks:
             issues.append(f"missing mask for {image_path.name}")
-        pair = ImageMaskPair(image_path, mask_path)
         if validate:
-            issues.extend(validate_pair(pair, require_mask=require_masks))
-        pairs.append(pair)
+            issues.extend(validate_pair(image_path, mask_path, require_mask=require_masks))
     if issues:
         preview = "; ".join(issues[:10])
         suffix = " ..." if len(issues) > 10 else ""
@@ -62,59 +77,39 @@ def discover_pairs(
     return pairs
 
 
-def validate_pair(pair: ImageMaskPair, *, require_mask: bool = True) -> list[str]:
-    """Return all detectable problems for one pair, including corruption."""
-    issues: list[str] = []
-    try:
-        with Image.open(pair.image_path) as image:
-            image.load()
-            image_size = image.size
-    except (OSError, UnidentifiedImageError) as exc:
-        return [f"corrupt image {pair.image_path}: {exc}"]
-
-    if pair.mask_path is None:
-        return ["missing mask"] if require_mask else []
-    try:
-        with Image.open(pair.mask_path) as mask:
-            mask.load()
-            mask_size = mask.size
-    except (OSError, UnidentifiedImageError) as exc:
-        return [f"corrupt mask {pair.mask_path}: {exc}"]
-    if image_size != mask_size:
-        issues.append(
-            f"size mismatch {pair.image_path.name} {image_size} vs "
-            f"{pair.mask_path.name} {mask_size}"
-        )
-    return issues
-
-
 class DeepGlobeDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
-    """Lazy image/mask dataset compatible with ``torch.utils.data.DataLoader``."""
+    """Lazy image/mask dataset for use with a PyTorch DataLoader."""
 
     def __init__(
         self,
         root: str | Path,
         split: Optional[str] = None,
         *,
-        preprocessor: Optional[SegmentationPreprocessor] = None,
+        size: Optional[tuple[int, int]] = (512, 512),
+        normalize: bool = True,
+        augmentation: Optional[PairAugmentation] = None,
         require_masks: bool = True,
         validate: bool = False,
     ) -> None:
         self.pairs = discover_pairs(
             root, split, require_masks=require_masks, validate=validate
         )
-        self.preprocessor = preprocessor or SegmentationPreprocessor()
-        self.require_masks = require_masks
+        self.size = size
+        self.normalize = normalize
+        self.augmentation = augmentation
 
     def __len__(self) -> int:
         return len(self.pairs)
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
-        pair = self.pairs[index]
-        with Image.open(pair.image_path) as image:
-            image = image.convert("RGB")
-            if pair.mask_path is None:
-                raise PairingError(f"No mask available for {pair.image_path}")
-            with Image.open(pair.mask_path) as mask:
-                mask = mask.convert("L")
-                return self.preprocessor(image, mask)
+        image_path, mask_path = self.pairs[index]
+        if mask_path is None:
+            raise PairingError(f"No mask available for {image_path}")
+        with Image.open(image_path) as image, Image.open(mask_path) as mask:
+            return preprocess_pair(
+                image,
+                mask,
+                size=self.size,
+                normalize=self.normalize,
+                augmentation=self.augmentation,
+            )

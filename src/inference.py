@@ -1,6 +1,5 @@
-"""Architecture-agnostic single-image segmentation inference."""
+"""Single-image segmentation inference."""
 
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -10,50 +9,56 @@ from torch import nn
 import torch.nn.functional as F
 
 from .model_utils import select_device
-from .preprocessing import SegmentationPreprocessor
-
-
-@dataclass
-class Prediction:
-    mask: torch.Tensor
-    probability: torch.Tensor
-
-
-def _logits(output: Any) -> torch.Tensor:
-    logits = output.logits if hasattr(output, "logits") else output
-    if not isinstance(logits, torch.Tensor) or logits.ndim != 4:
-        raise ValueError("Model output must be a [batch, classes, height, width] tensor")
-    return logits
+from .preprocessing import preprocess_pair
 
 
 def predict_image(
     model: nn.Module,
     image: str | Path | Image.Image,
     *,
-    preprocessor: SegmentationPreprocessor | None = None,
+    size: tuple[int, int] = (512, 512),
+    normalize: bool = True,
     device: torch.device | None = None,
     threshold: float = 0.5,
-) -> Prediction:
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return a binary road mask and probability map at the input resolution."""
     if not 0 <= threshold <= 1:
         raise ValueError("threshold must be between 0 and 1")
-    processor = preprocessor or SegmentationPreprocessor()
+
     if isinstance(image, (str, Path)):
         with Image.open(image) as source:
             original_size = source.size
-            tensor, _ = processor(source.convert("RGB"), Image.new("L", source.size))
+            image = source.convert("RGB")
+            tensor, _ = preprocess_pair(
+                image, Image.new("L", original_size), size=size, normalize=normalize
+            )
     else:
         original_size = image.size
-        tensor, _ = processor(image.convert("RGB"), Image.new("L", image.size))
+        tensor, _ = preprocess_pair(
+            image.convert("RGB"),
+            Image.new("L", original_size),
+            size=size,
+            normalize=normalize,
+        )
+
     run_device = device or select_device()
     model = model.to(run_device).eval()
     with torch.inference_mode():
-        logits = _logits(model(tensor.unsqueeze(0).to(run_device)))
+        output: Any = model(tensor.unsqueeze(0).to(run_device))
+        logits = output.logits if hasattr(output, "logits") else output
+        if not isinstance(logits, torch.Tensor) or logits.ndim != 4:
+            raise ValueError("Model output must be a [batch, classes, height, width] tensor")
         logits = F.interpolate(
-            logits, size=(original_size[1], original_size[0]), mode="bilinear", align_corners=False
+            logits,
+            size=(original_size[1], original_size[0]),
+            mode="bilinear",
+            align_corners=False,
         )
-        if logits.shape[1] == 1:
-            probability = torch.sigmoid(logits[:, 0])
-        else:
-            probability = torch.softmax(logits, dim=1)[:, 1]
+        probability = (
+            torch.sigmoid(logits[:, 0])
+            if logits.shape[1] == 1
+            else torch.softmax(logits, dim=1)[:, 1]
+        )
+
     probability = probability[0].cpu()
-    return Prediction(mask=(probability >= threshold).to(torch.long), probability=probability)
+    return (probability >= threshold).to(torch.long), probability

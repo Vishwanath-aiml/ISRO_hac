@@ -1,6 +1,6 @@
-numpy
 Pillow
 torch
 torchvision
+transformers
 fastapi
 uvicorn
