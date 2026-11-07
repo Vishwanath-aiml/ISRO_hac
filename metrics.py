@@ -1,55 +1,36 @@
+"""Compatibility helpers for the historical experiment scripts.
+
+The active implementation is in ``src.evaluation``. This module remains so
+older notebooks can import the previous metric names without duplicating logic.
+"""
+
 import torch
-import torch.nn as nn
+from torch import nn
 
-def calculation_metric(prediction, masks):
+from src.evaluation import evaluate_segmentation
 
-  batch = masks.shape[0]
 
-  iou_list = []
-  dice_list = []
-  precision_list = []
-  recall_list = []
-
-  for i in range(batch):
-
-    pred = prediction[i]
-    target = masks[i]
-
-    tp = ((pred == 1) & (target == 1)).sum().float()
-    fp = ((pred == 1) & (target == 0)).sum().float()
-    fn = ((pred == 0) & (target == 1)).sum().float()
-
-    precision = tp / (tp + fp + 1e-6)
-    recall = tp / (tp + fn + 1e-6)
-    iou = tp / (tp + fp + fn + 1e-6)
-    dice = (2 * tp) / (2 * tp + fp + fn + 1e-6)
-
-    precision_list.append(precision)
-    recall_list.append(recall)
-    iou_list.append(iou)
-    dice_list.append(dice)
-
-  return {
-      "IoU" : torch.stack(iou_list).mean().item(),  # since list is [tensor(..), tensor(..), ..] torhc.stack converts to
-      "Dice": torch.stack(dice_list).mean().item(),  #torch.tensor(.., .. ,...) and then item fetches the integer part
-      "Precision" : torch.stack(precision_list).mean().item(),
-      "Recall" : torch.stack(recall_list).mean().item()
-  }
+def calculation_metric(prediction: torch.Tensor, masks: torch.Tensor) -> dict[str, float]:
+    metrics = evaluate_segmentation(prediction, masks)
+    return {
+        "IoU": metrics["iou"],
+        "Dice": metrics["dice"],
+        "Precision": metrics["precision"],
+        "Recall": metrics["recall"],
+    }
 
 
 class DiceLoss(nn.Module):
-  def __init__(self, smooth = 1e-6):
-    super().__init__()
-    self.smooth = smooth
+    """Differentiable Dice loss retained for future training work."""
 
-  def forward(self, logits, target):
-  
-    probs = torch.softmax(logits, dim=1)[:, 1]   # Probability of road class
-    target = target.float()
+    def __init__(self, smooth: float = 1e-6) -> None:
+        super().__init__()
+        self.smooth = smooth
 
-    intersection = (probs * target).sum(dim=(1,2))
-    union = probs.sum(dim=(1,2)) + target.sum(dim=(1,2))
-
-    dice = (2 * intersection + self.smooth) / (union + self.smooth)
-
-    return 1 - dice.mean()
+    def forward(self, logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        probabilities = torch.softmax(logits, dim=1)[:, 1]
+        target = target.float()
+        intersection = (probabilities * target).sum(dim=(1, 2))
+        total = probabilities.sum(dim=(1, 2)) + target.sum(dim=(1, 2))
+        dice = (2 * intersection + self.smooth) / (total + self.smooth)
+        return 1 - dice.mean()
