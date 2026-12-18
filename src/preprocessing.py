@@ -15,7 +15,7 @@ def preprocess_pair(
     image: Image.Image,
     mask: Image.Image,
     *,
-    size: Optional[tuple[int, int]] = (512, 512),
+    size: Optional[tuple[int, int]] = (1024, 1024),
     normalize: bool = True,
     augmentation: Optional[PairAugmentation] = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:

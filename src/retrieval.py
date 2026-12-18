@@ -10,6 +10,36 @@ from torch.utils.data import Dataset
 from .preprocessing import PairAugmentation, preprocess_pair
 
 
+def get_data_root() -> Path:
+    """Find the local dataset or download it from Kaggle in Colab."""
+    data_root = Path(__file__).resolve().parents[1] / "data" / "DeepGlobe_Road"
+    if (data_root / "train").is_dir():
+        return data_root
+
+    try:
+        from google.colab import userdata
+    except ImportError:
+        pass
+    else:
+        import os
+
+        os.environ["KAGGLE_USERNAME"] = userdata.get("KAGGLE_USERNAME")
+        os.environ["KAGGLE_KEY"] = userdata.get("KAGGLE_KEY")
+
+    import kagglehub
+
+    downloaded_root = Path(
+        kagglehub.dataset_download("balraj98/deepglobe-road-extraction-dataset")
+    )
+    if not (downloaded_root / "train").is_dir():
+        possible_roots = list(downloaded_root.glob("*/train"))
+        if possible_roots:
+            downloaded_root = possible_roots[0].parent
+    if not (downloaded_root / "train").is_dir():
+        raise FileNotFoundError(f"Could not find a train folder in {downloaded_root}")
+    return downloaded_root
+
+
 class PairingError(ValueError):
     """Raised when a dataset contains an invalid image/mask pair."""
 
@@ -85,7 +115,7 @@ class DeepGlobeDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
         root: str | Path,
         split: Optional[str] = None,
         *,
-        size: Optional[tuple[int, int]] = (512, 512),
+        size: Optional[tuple[int, int]] = (1024, 1024),
         normalize: bool = True,
         augmentation: Optional[PairAugmentation] = None,
         require_masks: bool = True,
