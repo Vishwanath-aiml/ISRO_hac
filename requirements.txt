@@ -2,5 +2,10 @@ Pillow
 torch
 torchvision
 transformers
-fastapi
-uvicorn
+kagglehub
+matplotlib
+ipykernel
+mlflow-skinny
+numpy
+scipy
+scikit-image

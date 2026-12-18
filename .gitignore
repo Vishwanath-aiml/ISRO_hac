@@ -2,8 +2,10 @@
 research/
 data/DeepGlobe_Road/
 data/DeepGlobe_Road.zip
+kaggle.json
 models/saved_model/*
 !models/saved_model/.gitkeep
+mlruns/
 __pycache__/
 *.py[cod]
 .pytest_cache/
